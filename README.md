@@ -20,7 +20,7 @@ Custom node for ComfyUI that saves images via WebSocket with the real prompt_id 
 4. Click on **"Install via Git URL"** button
 5. Enter this URL:
    ```
-   https://github.com/shedyhs/my-custom-nodes2
+   https://github.com/shedyhs/better-save-image-websocket
    ```
 6. Click **Install**
 7. **Restart ComfyUI** when prompted
@@ -35,7 +35,7 @@ Custom node for ComfyUI that saves images via WebSocket with the real prompt_id 
 
 2. Clone this repository:
    ```bash
-   git clone https://github.com/shedyhs/my-custom-nodes2
+   git clone https://github.com/shedyhs/better-save-image-websocket
    ```
 
 3. Restart ComfyUI
