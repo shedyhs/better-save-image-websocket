@@ -1,9 +1,9 @@
 """
-WebSocket Save with Prompt ID - Final Production Version
-100% lossless quality with embedded prompt_id
+WebSocket Save with Prompt ID - Version with COMFYUI_METADATA marker
+Compatible with TypeScript client implementation
 """
 
-from PIL import Image, PngImagePlugin
+from PIL import Image
 import numpy as np
 import comfy.utils
 import time
@@ -13,8 +13,8 @@ import io
 
 class SaveImageWebsocketPromptID:
     """
-    Save images via WebSocket with prompt_id embedded in PNG metadata
-    100% lossless quality, production ready
+    Save images via WebSocket with prompt_id
+    Appends metadata with COMFYUI_METADATA: marker for easy extraction
     """
     
     @classmethod
@@ -59,42 +59,53 @@ class SaveImageWebsocketPromptID:
             # Create PIL Image
             img = Image.fromarray(img_array)
             
-            # Create PNG metadata with prompt_id
-            metadata = PngImagePlugin.PngInfo()
+            # Create a custom wrapper that will append metadata after the image
+            class ImageWithMetadata:
+                def __init__(self, pil_image, metadata_dict):
+                    self.image = pil_image
+                    self.metadata = metadata_dict
+                    # Copy PIL Image attributes for compatibility
+                    self.mode = pil_image.mode
+                    self.size = pil_image.size
+                    self.format = 'PNG'
+                
+                def save(self, fp, format=None, **params):
+                    """Save image and then append metadata with marker"""
+                    # First, save the image normally (lossless PNG)
+                    self.image.save(fp, format=format or 'PNG', compress_level=1, **params)
+                    
+                    # Then append our metadata with the marker
+                    if hasattr(fp, 'write'):
+                        # Add the marker that the TypeScript client expects
+                        marker = b'COMFYUI_METADATA:'
+                        metadata_json = json.dumps(self.metadata).encode('utf-8')
+                        
+                        fp.write(marker)
+                        fp.write(metadata_json)
+                        
+                        print(f"[SaveImageWebsocketPromptID] Appended metadata with marker: {len(metadata_json)} bytes")
+                
+                def __getattr__(self, name):
+                    # Delegate all other attributes to the PIL Image
+                    return getattr(self.image, name)
             
-            # Add metadata as PNG text chunks (lossless, part of PNG standard)
-            metadata.add_text("ComfyUI-PromptID", prompt_id)
-            metadata.add_text("ComfyUI-Index", str(step))
-            metadata.add_text("ComfyUI-Total", str(images.shape[0]))
-            metadata.add_text("ComfyUI-Timestamp", str(time.time()))
-            
-            # Full metadata as JSON for convenience
-            full_metadata = {
+            # Create metadata dictionary
+            metadata = {
                 "prompt_id": prompt_id,
-                "index": step,
-                "total": images.shape[0],
+                "node_id": "SaveImageWebsocketPromptID",
+                "image_index": step,
+                "total_images": images.shape[0],
                 "timestamp": time.time()
             }
-            metadata.add_text("ComfyUI-Metadata", json.dumps(full_metadata))
             
-            # Convert to PNG bytes with metadata (lossless)
-            img_bytes = io.BytesIO()
-            img.save(
-                img_bytes, 
-                format='PNG', 
-                pnginfo=metadata,
-                compress_level=1  # Fast compression, still 100% lossless
-            )
-            img_bytes.seek(0)
+            # Wrap the image with metadata
+            img_with_metadata = ImageWithMetadata(img, metadata)
             
-            # Create new PIL Image from bytes (now has metadata embedded)
-            img_with_metadata = Image.open(img_bytes)
-            
-            # Send via WebSocket (PNG is always lossless)
+            # Send via WebSocket (will append metadata when saved)
             pbar.update_absolute(step, images.shape[0], ("PNG", img_with_metadata, None))
             step += 1
 
-        print(f"[SaveImageWebsocketPromptID] Sent {images.shape[0]} lossless images with prompt_id: {prompt_id}")
+        print(f"[SaveImageWebsocketPromptID] Sent {images.shape[0]} images with prompt_id: {prompt_id}")
         return {}
 
     @classmethod
