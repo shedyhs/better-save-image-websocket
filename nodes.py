@@ -3,18 +3,23 @@ Better Save Image - WebSocket and Webhook nodes for ComfyUI
 Includes both WebSocket with Prompt ID and Webhook multipart/form-data support
 """
 
-from PIL import Image
-import numpy as np
-import comfy.utils
+import io
+import os
 import time
 import json
-import io
+import torch
 import struct
+import hashlib
+import inspect
 import requests
 import traceback
-import inspect
-from datetime import datetime
+import numpy as np
+import comfy.utils
+import folder_paths
+import node_helpers
 from io import BytesIO
+from datetime import datetime
+from PIL import Image, ImageOps, ImageSequence
 
 
 class SaveImageWebsocketPromptID:
@@ -307,14 +312,139 @@ class WebhookSaveImage:
         """
         return time.time()
 
+"""
+LoadImageFromURL - Custom Node for ComfyUI
+Allows loading images from URLs directly into ComfyUI workflow
+Compatible with Better Save Image WebSocket repository
+Follows ComfyUI's LoadImage structure
+"""
+
+
+class LoadImageFromURL:
+    """
+    Custom node to load images from URLs
+    Follows the same output format as ComfyUI's LoadImage
+    """
+    
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "url": ("STRING", {
+                    "multiline": False,
+                    "default": "https://example.com/image.png",
+                }),
+            },
+        }
+    
+    RETURN_TYPES = ("IMAGE", "MASK")
+    FUNCTION = "load"
+    CATEGORY = "image"
+    
+    def load(self, url):
+        """
+        Load image from URL and convert to ComfyUI format
+        Follows the same processing as ComfyUI's LoadImage
+        """
+        
+        # Validate URL
+        url = url.strip()
+        if not url:
+            raise ValueError("URL cannot be empty")
+        
+        if not url.startswith(('http://', 'https://')):
+            raise ValueError("URL must start with http:// or https://")
+        
+        # Download image
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        }
+        
+        try:
+            print(f"Downloading image from: {url}")
+            response = requests.get(url, headers=headers, timeout=30, stream=True)
+            response.raise_for_status()
+            
+            # Read image data
+            image_data = BytesIO()
+            for chunk in response.iter_content(chunk_size=8192):
+                image_data.write(chunk)
+            image_data.seek(0)
+            
+            # Open image with PIL
+            img = Image.open(image_data)
+            
+            # Handle animations/multiple frames (like GIF)
+            output_images = []
+            output_masks = []
+            w, h = None, None
+            
+            # Process all frames (or single frame)
+            for i in ImageSequence.Iterator(img):
+                # Apply EXIF orientation if present
+                i = ImageOps.exif_transpose(i)
+                
+                if i.mode == 'I':
+                    i = i.point(lambda i: i * (1 / 255))
+                    
+                # Convert to RGBA
+                image = i.convert("RGB")
+                
+                if 'A' in i.getbands():
+                    mask = i.getchannel('A')
+                else:
+                    mask = Image.new('L', i.size, 255)
+                
+                # Store dimensions from first frame
+                if w is None:
+                    w, h = image.size
+                
+                # Ensure all frames have same size
+                if image.size != (w, h):
+                    image = image.resize((w, h), Image.Resampling.LANCZOS)
+                    mask = mask.resize((w, h), Image.Resampling.LANCZOS)
+                
+                # Convert to numpy and normalize to 0-1
+                image_np = np.array(image).astype(np.float32) / 255.0
+                mask_np = np.array(mask).astype(np.float32) / 255.0
+                
+                output_images.append(torch.from_numpy(image_np))
+                output_masks.append(torch.from_numpy(mask_np))
+            
+            # Stack all frames
+            if len(output_images) > 1:
+                output_image = torch.stack(output_images, dim=0)
+                output_mask = torch.stack(output_masks, dim=0)
+            else:
+                output_image = output_images[0].unsqueeze(0)
+                output_mask = output_masks[0].unsqueeze(0)
+            
+            return (output_image, output_mask)
+            
+        except requests.exceptions.RequestException as e:
+            raise RuntimeError(f"Failed to download image from URL: {str(e)}")
+        except Exception as e:
+            raise RuntimeError(f"Failed to process image: {str(e)}")
+    
+    @classmethod
+    def IS_CHANGED(cls, url):
+        """
+        This method determines if the node should be re-executed
+        We always re-execute when URL changes
+        """
+        # Using a hash of the URL for change detection
+        return hashlib.md5(url.encode()).hexdigest()
 
 # Node class mappings
 NODE_CLASS_MAPPINGS = {
     "SaveImageWebsocketPromptID": SaveImageWebsocketPromptID,
-    "WebhookSaveImage": WebhookSaveImage
+    "WebhookSaveImage": WebhookSaveImage,
+    "LoadImageFromURL": LoadImageFromURL,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "SaveImageWebsocketPromptID": "Save Image WebSocket (with Prompt ID)",
-    "WebhookSaveImage": "Webhook Save Image"
+    "WebhookSaveImage": "Webhook Save Image",
+    "LoadImageFromURL": "Load Image from URL",
+    
 }
